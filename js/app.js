@@ -13,8 +13,11 @@ const app = createApp({
       allQuestions: [],
       questionMap: {},
       currentTab: "home", // home | mistakes | search | stats | quiz
+      previousTab: "home",
       activeModule: "base", // base | ext
       activeChapters: ["ch1"],
+      displayHz: 0,
+      lastBackPressAt: 0,
 
       // 触摸滑动切题状态
       touchStartX: 0,
@@ -280,14 +283,32 @@ const app = createApp({
           accuracy
         };
       });
+    },
+
+    hasOpenOverlay() {
+      return !!(
+        this.lightboxSrc ||
+        this.confirmModal.open ||
+        this.backupModal.open ||
+        this.sectionSheet.open ||
+        this.quiz.showSheet
+      );
+    }
+  },
+
+  watch: {
+    hasOpenOverlay(open) {
+      document.documentElement.classList.toggle("modal-open", !!open);
     }
   },
 
   created() {
     this.buildQuestionIndex();
     this.loadState();
+    this.syncAndroidNative();
     this.applyTheme();
     this.bindKeyboardEvents();
+    this.bindAndroidBackHandler();
   },
 
   methods: {
@@ -348,12 +369,84 @@ const app = createApp({
       }
     },
 
+    syncAndroidNative() {
+      const bridge = window.AndroidNative;
+      if (!bridge) return;
+      try {
+        if (typeof bridge.getSafeTopDp === "function") {
+          const top = bridge.getSafeTopDp();
+          if (top > 0) document.documentElement.style.setProperty("--safe-top", top + "px");
+        }
+        if (typeof bridge.getSafeBottomDp === "function") {
+          const bottom = bridge.getSafeBottomDp();
+          if (bottom >= 0) document.documentElement.style.setProperty("--safe-bottom", bottom + "px");
+        }
+        if (typeof bridge.getRefreshRate === "function") {
+          const hz = bridge.getRefreshRate();
+          if (hz > 0) this.displayHz = hz;
+        }
+        if (typeof bridge.requestSyncInsets === "function") {
+          bridge.requestSyncInsets();
+        }
+      } catch (e) {
+        console.warn("AndroidNative sync skipped:", e);
+      }
+    },
+
+    bindAndroidBackHandler() {
+      window.__fitHandleBack = () => {
+        if (this.lightboxSrc) {
+          this.lightboxSrc = "";
+          return true;
+        }
+        if (this.confirmModal.open) {
+          this.confirmModal.open = false;
+          return true;
+        }
+        if (this.backupModal.open) {
+          this.backupModal.open = false;
+          return true;
+        }
+        if (this.sectionSheet.open) {
+          this.sectionSheet.open = false;
+          return true;
+        }
+        if (this.quiz.showSheet) {
+          this.quiz.showSheet = false;
+          return true;
+        }
+        if (this.currentTab === "quiz") {
+          this.exitQuiz();
+          return true;
+        }
+        if (this.currentTab !== "home") {
+          this.currentTab = "home";
+          window.scrollTo({ top: 0 });
+          return true;
+        }
+        const now = Date.now();
+        if (now - this.lastBackPressAt < 2000) {
+          return false;
+        }
+        this.lastBackPressAt = now;
+        this.showToast("再按一次返回键退出应用");
+        return true;
+      };
+    },
+
     applyTheme() {
       const isDark = !!this.settings.darkMode;
       document.documentElement.classList.toggle("dark", isDark);
       const metaTheme = document.querySelector('meta[name="theme-color"]');
       if (metaTheme) {
         metaTheme.setAttribute("content", isDark ? "#000000" : "#EEF3FC");
+      }
+      if (window.AndroidNative && typeof window.AndroidNative.setTheme === "function") {
+        try {
+          window.AndroidNative.setTheme(isDark);
+        } catch (e) {
+          console.warn("AndroidNative.setTheme error:", e);
+        }
       }
     },
 
@@ -474,6 +567,9 @@ const app = createApp({
         index: this.quiz.currentIndex
       };
 
+      if (this.currentTab !== "quiz") {
+        this.previousTab = this.currentTab || "home";
+      }
       this.currentTab = "quiz";
       this.saveState();
       window.scrollTo({ top: 0 });
@@ -575,7 +671,7 @@ const app = createApp({
     },
 
     exitQuiz() {
-      this.currentTab = "home";
+      this.currentTab = this.previousTab && this.previousTab !== "quiz" ? this.previousTab : "home";
       window.scrollTo({ top: 0 });
     },
 

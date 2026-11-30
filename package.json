@@ -1,6 +1,6 @@
 {
   "name": "fit-exam-android",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "信息技术基础刷题软件",
   "scripts": {
     "prepare-www": "rm -rf www && mkdir -p www && cp -r index.html manifest.json sw.js css js data lib assets www/",

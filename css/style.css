@@ -160,8 +160,19 @@ html, body {
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* Only the root element scrolls. Never make <body> a scroll container:
+   overflow on both html+body plus overscroll-behavior traps touch scrolling
+   inside Android WebView. */
+html {
   overscroll-behavior-y: none;
+}
+
+html.modal-open {
+  overflow: hidden;
 }
 
 /* Fixed Ambient Mesh Backdrop for Light Crystal Glass */
@@ -172,8 +183,10 @@ body::before {
   z-index: -1;
   pointer-events: none;
   background-color: #eef3fc;
+  transform: translateZ(0);
   background-image:
-    radial-gradient(at 12% 10%, rgba(202, 224, 255, 0.88) 0px, transparent 54%),
+    linear-gradient(180deg, #eef3fc 0px, rgba(238, 243, 252, 0) 120px),
+    radial-gradient(at 12% 22%, rgba(202, 224, 255, 0.88) 0px, transparent 54%),
     radial-gradient(at 90% 16%, rgba(226, 219, 255, 0.78) 0px, transparent 50%),
     radial-gradient(at 48% 46%, rgba(212, 236, 255, 0.58) 0px, transparent 58%),
     radial-gradient(at 86% 78%, rgba(218, 233, 255, 0.8) 0px, transparent 55%),
@@ -211,6 +224,7 @@ button {
    ========================================================================== */
 .app-shell {
   min-height: 100vh;
+  overflow-x: clip;
   max-width: var(--max-w);
   margin: 0 auto;
   position: relative;
@@ -226,9 +240,11 @@ button {
   top: 0;
   z-index: 40;
   padding: calc(var(--safe-top) + 10px) 16px 10px;
-  background: linear-gradient(180deg, rgba(238, 243, 252, 0.82) 0%, rgba(238, 243, 252, 0.45) 75%, rgba(238, 243, 252, 0) 100%);
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  background: linear-gradient(180deg, rgba(238, 243, 252, 0.86) 0%, rgba(238, 243, 252, 0.54) 76%, rgba(238, 243, 252, 0) 100%);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 html.dark .top-bar {
@@ -424,6 +440,8 @@ html.dark .seg-btn.active {
 
 /* ==========================================================================
    Liquid Glass Surface Utilities
+   GPU 120Hz budget: keep live backdrop-filter on floating/hero layers;
+   scrolling list cards use zero-blur translucent specular crystal surfaces.
    ========================================================================== */
 .glass-card {
   position: relative;
@@ -432,9 +450,15 @@ html.dark .seg-btn.active {
   border: 1px solid var(--glass-border);
   border-top: 1.4px solid var(--glass-border-top);
   box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
   overflow: hidden;
+}
+
+.hero-card,
+.resume-card {
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .glass-reading {
@@ -444,8 +468,15 @@ html.dark .seg-btn.active {
   border: 1px solid var(--glass-border);
   border-top: 1.4px solid var(--glass-border-top);
   box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(22px) saturate(170%);
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
+}
+
+.floating-dock,
+.chapter-row,
+.section-tile,
+.option-card,
+.btn {
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* ==========================================================================

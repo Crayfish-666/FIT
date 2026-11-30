@@ -59,6 +59,7 @@ jobs:
           npx cap add android
           npx --no-install capacitor-assets generate --android --assetPath resources
           npx cap sync android
+          python3 scripts/patch-android.py
 
       - name: Patch Android Version Metadata
         run: |
@@ -143,9 +144,10 @@ jobs:
           name: "FIT 刷题 ${{ github.ref_name }}"
           body: |
             ### 更新说明
-            - 全新 Apple Liquid Glass（液态玻璃）双模视觉重构：浅色「纯净晶体液态玻璃」+ 深色「OLED 纯黑 (`#000000`) 熏黑液态玻璃」
-            - 新增悬浮液态胶囊底栏（Detached Floating Island）、环形学习进度总览卡、基础/扩展模块分段切换
-            - 升级移动端刷题手感：支持左右滑动切题、圆润底部弹窗过渡、统一纤细线性图标与轻盈触控反馈
-            - 预设全书 16 章目录骨架（保留第一章前 4 节共 221 题完整题库），兼容原有本地做题进度、错题本、收藏与 JSON 备份恢复
-            - 使用正式签名证书构建，可直接覆盖旧版安装并保留全部学习记录
+            - 修复安卓真机因双滚动容器导致的无法上下滑动问题，恢复流畅触控与惯性滚动
+            - 原生沉浸式 Edge-to-Edge 状态栏与手势栏适配：浅色晶体模式配深色状态栏图标，OLED 纯黑模式配白色状态栏图标，彻底消除顶部纯黑条并自动适配挖孔屏安全区与软键盘高度
+            - 新增高刷新率（90Hz / 120Hz / 144Hz）显示模式申请与液态玻璃 GPU 合成预算优化，大幅降低滚动掉帧
+            - 全新 Apple Liquid Glass 风格自适应 App 图标与浅色冰晶 / OLED 纯黑双套启动页
+            - 接入安卓系统返回键/侧滑返回拦截（优先关闭弹窗或返回上一页，首页双击退出），从错题本/检索页进入做题后点返回可精准回到原标签页
+            - 使用正式签名证书构建，可直接覆盖旧版安装并保留全部本地做题记录与错题本
           files: dist/*.apk
