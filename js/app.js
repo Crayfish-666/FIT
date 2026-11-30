@@ -1,8 +1,9 @@
 /**
- * FIT 刷题软件核心逻辑（Vue 3 · 瑞士极简架构）
+ * FIT 刷题软件核心逻辑（Vue 3 · Apple Liquid Glass 双模架构）
  */
 
 const STORAGE_KEY = "fit_quiz_clean_v2";
+const RING_CIRCUMFERENCE = 2 * Math.PI * 41; // ~257.61
 const { createApp } = Vue;
 
 const app = createApp({
@@ -12,7 +13,15 @@ const app = createApp({
       allQuestions: [],
       questionMap: {},
       currentTab: "home", // home | mistakes | search | stats | quiz
+      activeModule: "base", // base | ext
       activeChapters: ["ch1"],
+
+      // 触摸滑动切题状态
+      touchStartX: 0,
+      touchStartY: 0,
+      touchTracking: false,
+      quizSlideClass: "",
+      quizSlideTimer: null,
 
       // 持久化数据
       records: {},
@@ -79,12 +88,12 @@ const app = createApp({
   computed: {
     navTitle() {
       const titles = {
-        home: "章节题库",
+        home: "题库",
         mistakes: "错题本",
         search: "检索与收藏",
-        stats: "统计与设置"
+        stats: "数据与设置"
       };
-      return titles[this.currentTab] || "章节题库";
+      return titles[this.currentTab] || "题库";
     },
 
     stats() {
@@ -93,7 +102,34 @@ const app = createApp({
       const answeredCount = answeredIds.length;
       const correctCount = answeredIds.filter((id) => this.records[id] && this.records[id].isCorrect).length;
       const accuracy = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
-      return { totalCount, answeredCount, correctCount, accuracy };
+      const progressPercent = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
+      return { totalCount, answeredCount, correctCount, accuracy, progressPercent };
+    },
+
+    progressRingDashOffset() {
+      const pct = this.stats.progressPercent;
+      return (RING_CIRCUMFERENCE * (1 - pct / 100)).toFixed(2);
+    },
+
+    filteredChapters() {
+      const chapters = this.bank.chapters || [];
+      return chapters
+        .map((ch, idx) => ({ ch, globalIdx: idx }))
+        .filter(({ ch }) => {
+          const isExt = !!(ch.module && ch.module.indexOf("扩展") !== -1);
+          return this.activeModule === "ext" ? isExt : !isExt;
+        });
+    },
+
+    quickStartTarget() {
+      for (const ch of this.bank.chapters || []) {
+        for (const sec of ch.sections || []) {
+          if (sec.questions && sec.questions.length > 0) {
+            return { chapter: ch, section: sec };
+          }
+        }
+      }
+      return null;
     },
 
     currentQuestion() {
@@ -152,8 +188,9 @@ const app = createApp({
         if (chId !== "all" && ch.id !== chId) return;
         ch.sections.forEach((sec) => {
           const count = this.mistakeObjects.filter((q) => q.sectionId === sec.id).length;
+          const labelPrefix = sec.number === "整章" ? ch.number + " " : sec.number + " ";
           opts.push({
-            text: sec.number + " " + sec.title + " (" + count + ")",
+            text: labelPrefix + sec.title + " (" + count + ")",
             value: sec.id
           });
         });
@@ -316,7 +353,7 @@ const app = createApp({
       document.documentElement.classList.toggle("dark", isDark);
       const metaTheme = document.querySelector('meta[name="theme-color"]');
       if (metaTheme) {
-        metaTheme.setAttribute("content", isDark ? "#0E0E0D" : "#F7F7F5");
+        metaTheme.setAttribute("content", isDark ? "#000000" : "#EEF3FC");
       }
     },
 
@@ -488,13 +525,52 @@ const app = createApp({
     },
 
     resumeLastSession() {
-      if (!this.lastSession || !this.lastSession.queueIds) return;
-      const list = this.lastSession.queueIds.map((id) => this.questionMap[id]).filter(Boolean);
-      if (list.length === 0) return;
-      this.startQuiz({
-        title: this.lastSession.title || "继续练习",
-        questions: list,
-        startIndex: this.lastSession.index || 0
+      if (this.lastSession && this.lastSession.queueIds) {
+        const list = this.lastSession.queueIds.map((id) => this.questionMap[id]).filter(Boolean);
+        if (list.length > 0) {
+          this.startQuiz({
+            title: this.lastSession.title || "继续练习",
+            questions: list,
+            startIndex: this.lastSession.index || 0
+          });
+          return;
+        }
+      }
+      if (this.quickStartTarget) {
+        this.startSectionQuiz(this.quickStartTarget.section.id, "all", "practice");
+      }
+    },
+
+    onQuizTouchStart(e) {
+      if (!e.touches || e.touches.length !== 1) return;
+      const tag = e.target && e.target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      this.touchStartX = e.touches[0].clientX;
+      this.touchStartY = e.touches[0].clientY;
+      this.touchTracking = true;
+    },
+
+    onQuizTouchEnd(e) {
+      if (!this.touchTracking || !e.changedTouches || e.changedTouches.length === 0) return;
+      this.touchTracking = false;
+      const dx = e.changedTouches[0].clientX - this.touchStartX;
+      const dy = e.changedTouches[0].clientY - this.touchStartY;
+      if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.45) return;
+      if (dx < 0) {
+        this.nextQuestion();
+      } else {
+        this.prevQuestion();
+      }
+    },
+
+    triggerQuizSlide(dir) {
+      this.quizSlideClass = "";
+      if (this.quizSlideTimer) clearTimeout(this.quizSlideTimer);
+      this.$nextTick(() => {
+        this.quizSlideClass = dir === "left" ? "slide-left" : "slide-right";
+        this.quizSlideTimer = setTimeout(() => {
+          this.quizSlideClass = "";
+        }, 280);
       });
     },
 
@@ -641,12 +717,14 @@ const app = createApp({
 
     prevQuestion() {
       if (this.quiz.currentIndex > 0) {
+        this.triggerQuizSlide("right");
         this.jumpToQuestion(this.quiz.currentIndex - 1);
       }
     },
 
     nextQuestion() {
       if (this.quiz.currentIndex < this.quiz.queue.length - 1) {
+        this.triggerQuizSlide("left");
         this.jumpToQuestion(this.quiz.currentIndex + 1);
       }
     },
