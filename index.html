@@ -13,7 +13,7 @@
 </head>
 <body>
   <div id="app" v-cloak>
-    <div class="app-shell">
+    <div class="app-shell" :class="{ 'is-quiz': currentTab === 'quiz' }">
 
       <!-- Toast Feedback -->
       <div v-if="toastMessage" class="toast-pill">{{ toastMessage }}</div>
@@ -55,7 +55,7 @@
       </header>
 
       <!-- Top Bar (Quiz View) -->
-      <header v-if="currentTab === 'quiz'" class="top-bar">
+      <header v-if="currentTab === 'quiz'" class="top-bar quiz-top-bar">
         <div class="top-bar-inner">
           <button type="button" class="glass-orb-btn" aria-label="返回" @click="exitQuiz">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -68,13 +68,13 @@
               type="button"
               class="seg-btn"
               :class="{ active: quiz.mode === 'practice' }"
-              @click="quiz.mode = 'practice'"
+              @click="setQuizMode('practice')"
             >答题</button>
             <button
               type="button"
               class="seg-btn"
               :class="{ active: quiz.mode === 'memorize' }"
-              @click="quiz.mode = 'memorize'"
+              @click="setQuizMode('memorize')"
             >背题</button>
           </div>
 
@@ -94,7 +94,7 @@
               type="button"
               class="glass-orb-btn"
               aria-label="打开答题卡"
-              @click="quiz.showSheet = true"
+              @click="openAnswerSheet"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="3" width="7" height="7" rx="1.8"></rect>
@@ -107,7 +107,7 @@
         </div>
 
         <div class="quiz-progress-meta">
-          <span>{{ quiz.title || '练习进度' }}</span>
+          <span class="quiz-title-crumb">{{ quiz.title || '练习进度' }}</span>
           <span class="mono"><strong>{{ quiz.currentIndex + 1 }}</strong> / {{ quiz.queue.length }}</span>
         </div>
         <div class="quiz-progress-track">
@@ -207,7 +207,9 @@
                 <circle cx="12" cy="12" r="10"></circle>
                 <polyline points="12 6 12 12 16 14"></polyline>
               </svg>
-              <span v-if="lastSession">继续上次练习 · 第 {{ (lastSession.index || 0) + 1 }} 题</span>
+              <span v-if="lastSession">
+                继续上次{{ lastSession.mode === 'memorize' ? '背题' : '练习' }} · 第 {{ (lastSession.index || 0) + 1 }}/{{ lastSession.queueIds ? lastSession.queueIds.length : 0 }} 题
+              </span>
               <span v-else>快速开始刷题 · 顺序练习</span>
             </div>
             <div class="resume-title">
@@ -277,7 +279,12 @@
                 @click="openSectionSheet(entry.ch, sec)"
               >
                 <div class="section-tile-top">
-                  <span class="section-name">{{ sec.number }} {{ sec.title }}</span>
+                  <div class="section-name-wrap">
+                    <span class="section-name">{{ sec.number }} {{ sec.title }}</span>
+                    <span v-if="getSectionLatestCheckpoint(sec.id)" class="checkpoint-mini-tag mono">
+                      续第{{ getSectionLatestCheckpoint(sec.id).index + 1 }}题
+                    </span>
+                  </div>
                   <div class="section-right-meta">
                     <span v-if="sec.questions.length === 0" class="glass-pill-tag muted">待录入</span>
                     <template v-else-if="getSectionProgress(sec.id) === 100">
@@ -290,7 +297,7 @@
                     </template>
                     <template v-else>
                       <span v-if="getSectionDoneCount(sec.id) > 0" class="acc-inline mono">
-                        正确率 {{ getSectionAccuracy(sec.id) }}%
+                        {{ getSectionAccuracy(sec.id) }}%
                       </span>
                       <span class="mono">{{ getSectionDoneCount(sec.id) }}/{{ sec.questions.length }}</span>
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.55;">
@@ -313,44 +320,261 @@
       </main>
 
       <!-- ================================================================
-           TAB 2: MISTAKE BOOK
+           TAB 2: KNOWLEDGE POINTS & MEMORIZATION (考点速记)
+           ================================================================ -->
+      <main v-if="currentTab === 'knowledge'" class="page-body">
+        <!-- Knowledge Progress & Study Mode Hero -->
+        <section class="glass-card kp-hero-card">
+          <div class="kp-hero-top">
+            <div>
+              <div class="metric-caption">考点掌握进度</div>
+              <div class="kp-hero-count mono">
+                {{ knowledgeStats.mastered }}<small>/ {{ knowledgeStats.total }} 张核心卡</small>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="kp-filter-toggle"
+              :class="{ active: knowledge.onlyUnmastered }"
+              @click="knowledge.onlyUnmastered = !knowledge.onlyUnmastered"
+            >
+              <span class="kp-toggle-dot"></span>
+              <span>仅看未掌握 ({{ knowledgeStats.remaining }})</span>
+            </button>
+          </div>
+          <div class="slim-track" style="margin-top: 10px; margin-bottom: 14px;">
+            <div
+              class="slim-fill"
+              :class="{ complete: knowledgeStats.total > 0 && knowledgeStats.mastered === knowledgeStats.total }"
+              :style="{ width: knowledgeStats.percent + '%' }"
+            ></div>
+          </div>
+          <div class="glass-segmented full">
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ active: knowledge.studyMode === 'read' }"
+              @click="setKnowledgeStudyMode('read')"
+            >阅读精讲</button>
+            <button
+              type="button"
+              class="seg-btn"
+              :class="{ active: knowledge.studyMode === 'cloze' }"
+              @click="setKnowledgeStudyMode('cloze')"
+            >默背遮罩</button>
+          </div>
+          <div v-if="knowledge.studyMode === 'cloze'" class="kp-cloze-hint">
+            <span>点击蓝色玻璃条逐个翻开核对，支持按卡片一键展开</span>
+            <button type="button" class="kp-text-link" @click="toggleAllClozeInView">
+              {{ areAllVisibleClozeRevealed ? '全部合上' : '全部翻开' }}
+            </button>
+          </div>
+        </section>
+
+        <!-- Section Filter Pills -->
+        <div class="kp-section-rail" role="tablist">
+          <button
+            type="button"
+            class="kp-sec-pill"
+            :class="{ active: knowledge.sectionId === 'all' }"
+            @click="knowledge.sectionId = 'all'"
+          >全部 ({{ knowledgeStats.total }})</button>
+          <button
+            v-for="sec in knowledgeSections"
+            :key="sec.sectionId"
+            type="button"
+            class="kp-sec-pill"
+            :class="{ active: knowledge.sectionId === sec.sectionId }"
+            @click="knowledge.sectionId = sec.sectionId"
+          >{{ sec.sectionNumber }} {{ sec.sectionTitle }} ({{ sec.cards.length }})</button>
+        </div>
+
+        <!-- Empty State -->
+        <section v-if="filteredKnowledgeCards.length === 0" class="glass-card empty-glass">
+          <div class="empty-orb">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+              <polyline points="22 4 12 14.01 9 11.01"></polyline>
+            </svg>
+          </div>
+          <div class="empty-title">{{ knowledge.onlyUnmastered ? '当前筛选考点已全部掌握' : '暂无考点内容' }}</div>
+          <div class="empty-desc">{{ knowledge.onlyUnmastered ? '可以关闭「仅看未掌握」回顾已背内容，或直接刷题检验记忆' : '录入章节题目后将自动同步对应高频考点' }}</div>
+          <button
+            v-if="knowledge.onlyUnmastered"
+            type="button"
+            class="btn btn-soft-accent btn-sm"
+            style="margin-top: 4px;"
+            @click="knowledge.onlyUnmastered = false"
+          >查看全部考点</button>
+        </section>
+
+        <!-- Knowledge Cards -->
+        <div v-if="filteredKnowledgeCards.length > 0" class="kp-card-list">
+          <article
+            v-for="card in filteredKnowledgeCards"
+            :key="card.id"
+            class="glass-reading kp-card"
+            :class="{ mastered: isKnowledgeMastered(card.id) }"
+          >
+            <div class="kp-card-meta">
+              <div class="kp-meta-left">
+                <span class="glass-pill-tag" :class="card.priority === 'high' ? 'amber' : ''">{{ card.tag }}</span>
+                <span class="qp-path">{{ card.chapterNumber }} · {{ card.sectionNumber }} {{ card.sectionTitle }}</span>
+              </div>
+              <span v-if="isKnowledgeMastered(card.id)" class="glass-pill-tag emerald">已掌握</span>
+            </div>
+
+            <h3 class="kp-card-title">{{ card.title }}</h3>
+
+            <ul class="kp-points-list">
+              <li v-for="(pt, pIdx) in card.points" :key="pIdx" class="kp-point-item">
+                <span class="kp-point-dot"></span>
+                <span class="kp-point-text">
+                  <template v-for="(seg, sIdx) in parseClozeSegments(pt)" :key="sIdx">
+                    <template v-if="seg.type === 'text'">{{ seg.text }}</template>
+                    <span
+                      v-else-if="knowledge.studyMode === 'read'"
+                      class="cloze-token reading"
+                    >{{ seg.text }}</span>
+                    <button
+                      v-else
+                      type="button"
+                      class="cloze-token"
+                      :class="isClozeRevealed(card.id + '_p' + pIdx + '_' + sIdx) ? 'revealed' : 'masked'"
+                      @click="toggleCloze(card.id + '_p' + pIdx + '_' + sIdx)"
+                    >{{ seg.text }}</button>
+                  </template>
+                </span>
+              </li>
+            </ul>
+
+            <!-- Optional Comparison / Shortcut Table -->
+            <div v-if="card.table && card.table.rows" class="kp-table-wrap">
+              <table class="kp-table">
+                <thead>
+                  <tr>
+                    <th v-for="(h, hIdx) in card.table.headers" :key="hIdx">{{ h }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, rIdx) in card.table.rows" :key="rIdx">
+                    <td v-for="(cell, cIdx) in row" :key="cIdx">
+                      <template v-for="(seg, sIdx) in parseClozeSegments(cell)" :key="sIdx">
+                        <template v-if="seg.type === 'text'">{{ seg.text }}</template>
+                        <span
+                          v-else-if="knowledge.studyMode === 'read'"
+                          class="cloze-token reading"
+                        >{{ seg.text }}</span>
+                        <button
+                          v-else
+                          type="button"
+                          class="cloze-token"
+                          :class="isClozeRevealed(card.id + '_t' + rIdx + '_' + cIdx + '_' + sIdx) ? 'revealed' : 'masked'"
+                          @click="toggleCloze(card.id + '_t' + rIdx + '_' + cIdx + '_' + sIdx)"
+                        >{{ seg.text }}</button>
+                      </template>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Pitfall Callout -->
+            <div v-if="card.pitfall" class="kp-pitfall">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 2px;">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+              </svg>
+              <span>{{ card.pitfall }}</span>
+            </div>
+
+            <!-- Card Footer Actions -->
+            <div class="kp-card-foot">
+              <div class="kp-foot-left">
+                <button
+                  v-if="knowledge.studyMode === 'cloze'"
+                  type="button"
+                  class="kp-ghost-btn"
+                  @click="toggleCardCloze(card)"
+                >{{ isCardFullyRevealed(card) ? '合上本卡' : '翻开本卡' }}</button>
+              </div>
+              <div class="kp-foot-right">
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  :class="isKnowledgeMastered(card.id) ? 'btn-emerald-soft' : ''"
+                  @click="toggleKnowledgeMastered(card.id)"
+                >
+                  <svg v-if="isKnowledgeMastered(card.id)" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 6 9 17l-5-5"></path>
+                  </svg>
+                  <span>{{ isKnowledgeMastered(card.id) ? '已掌握' : '标记掌握' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  @click="startKnowledgeQuiz(card)"
+                >刷原题 ({{ card.validQuestionCount }})</button>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="app-version-foot">已覆盖第一章 1–4 节全部 221 题反推考点 · 后续新章节同步扩充</div>
+      </main>
+
+      <!-- ================================================================
+           TAB 3: MISTAKE BOOK (Custom Liquid Glass Filter Sheet)
            ================================================================ -->
       <main v-if="currentTab === 'mistakes'" class="page-body">
         <div class="filter-pills-row">
-          <div class="filter-pill-wrap">
-            <select
-              v-model="mistakeFilter.chapterId"
-              class="glass-select"
-              @change="mistakeFilter.sectionId = 'all'"
-            >
-              <option v-for="opt in mistakeChapterOptions" :key="opt.value" :value="opt.value">{{ opt.text }}</option>
-            </select>
-            <span class="filter-caret">
+          <button
+            type="button"
+            class="filter-pill-btn"
+            :class="{ active: mistakeFilter.chapterId !== 'all' }"
+            @click="openMistakePicker('chapter')"
+          >
+            <span class="filter-pill-label">{{ activeChapterFilterLabel }}</span>
+            <span class="filter-caret-inline">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="m6 9 6 6 6-6"></path>
               </svg>
             </span>
-          </div>
-          <div class="filter-pill-wrap">
-            <select v-model="mistakeFilter.sectionId" class="glass-select">
-              <option v-for="opt in mistakeSectionOptions" :key="opt.value" :value="opt.value">{{ opt.text }}</option>
-            </select>
-            <span class="filter-caret">
+          </button>
+
+          <button
+            type="button"
+            class="filter-pill-btn"
+            :class="{ active: mistakeFilter.sectionId !== 'all' }"
+            @click="openMistakePicker('section')"
+          >
+            <span class="filter-pill-label">{{ activeSectionFilterLabel }}</span>
+            <span class="filter-caret-inline">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="m6 9 6 6 6-6"></path>
               </svg>
             </span>
-          </div>
-          <div class="filter-pill-wrap">
-            <select v-model="mistakeFilter.type" class="glass-select">
-              <option v-for="opt in mistakeTypeOptions" :key="opt.value" :value="opt.value">{{ opt.text }}</option>
-            </select>
-            <span class="filter-caret">
+          </button>
+
+          <button
+            type="button"
+            class="filter-pill-btn"
+            :class="{ active: mistakeFilter.type !== 'all' }"
+            @click="openMistakePicker('type')"
+          >
+            <span class="filter-pill-label">{{ activeTypeFilterLabel }}</span>
+            <span class="filter-caret-inline">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="m6 9 6 6 6-6"></path>
               </svg>
             </span>
-          </div>
+          </button>
+        </div>
+
+        <div v-if="hasActiveMistakeFilter" class="active-filter-bar">
+          <span class="active-filter-text">已筛选 {{ filteredMistakes.length }} 道错题</span>
+          <button type="button" class="kp-text-link" @click="resetMistakeFilters">重置筛选</button>
         </div>
 
         <section v-if="mistakeSectionSummary.length > 0" class="glass-card summary-card">
@@ -385,8 +609,8 @@
               <polyline points="22 4 12 14.01 9 11.01"></polyline>
             </svg>
           </div>
-          <div class="empty-title">暂无错题记录</div>
-          <div class="empty-desc">在刷题过程中答错的题目会自动收录于此，方便按章节专项复盘</div>
+          <div class="empty-title">{{ hasActiveMistakeFilter ? '该筛选条件下暂无错题' : '暂无错题记录' }}</div>
+          <div class="empty-desc">{{ hasActiveMistakeFilter ? '试试切换其他章节/题型，或点击上方「重置筛选」' : '在刷题过程中答错的题目会自动收录于此，方便按章节专项复盘' }}</div>
         </section>
 
         <template v-if="filteredMistakes.length > 0">
@@ -432,7 +656,7 @@
       </main>
 
       <!-- ================================================================
-           TAB 3: SEARCH & FAVORITES
+           TAB 4: SEARCH & FAVORITES
            ================================================================ -->
       <main v-if="currentTab === 'search'" class="page-body">
         <div class="search-box">
@@ -531,7 +755,7 @@
       </main>
 
       <!-- ================================================================
-           TAB 4: STATS, SETTINGS & BACKUP
+           TAB 5: STATS, SETTINGS & BACKUP
            ================================================================ -->
       <main v-if="currentTab === 'stats'" class="page-body">
         <section class="glass-card group-card">
@@ -562,11 +786,35 @@
           <div class="setting-row" @click="toggleSetting('autoNextOnCorrect')">
             <div>
               <div class="setting-title">答对自动下一题</div>
-              <div class="setting-desc">作答正确后短暂提示并自动跳至下一题</div>
+              <div class="setting-desc">作答正确后弹性提示并平滑左滑切至下一题</div>
             </div>
             <button type="button" class="ios-switch" :class="{ on: settings.autoNextOnCorrect }" aria-label="答对自动下一题">
               <span class="ios-switch-thumb"></span>
             </button>
+          </div>
+
+          <div v-if="settings.autoNextOnCorrect" class="setting-sub-row">
+            <div class="setting-sub-label">跳转节奏</div>
+            <div class="glass-segmented compact-seg">
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ active: settings.autoNextDelay === 200 }"
+                @click="setAutoNextDelay(200)"
+              >极速</button>
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ active: settings.autoNextDelay === 320 }"
+                @click="setAutoNextDelay(320)"
+              >标准</button>
+              <button
+                type="button"
+                class="seg-btn"
+                :class="{ active: settings.autoNextDelay === 600 }"
+                @click="setAutoNextDelay(600)"
+              >慢速</button>
+            </div>
           </div>
 
           <div class="setting-row" @click="toggleSetting('autoRemoveMistake')">
@@ -594,7 +842,7 @@
           <div class="setting-row" @click="exportBackupFile">
             <div>
               <div class="setting-title">导出备份文件 (.json)</div>
-              <div class="setting-desc">保存包含答题进度、错题本、收藏与设置的完整档案</div>
+              <div class="setting-desc">保存答题记录、章节断点、错题本、收藏与考点掌握度</div>
             </div>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--ink-muted); flex-shrink: 0;">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -637,7 +885,7 @@
           <div class="setting-row" @click="clearRecords">
             <div>
               <div class="setting-title danger">清空做题记录</div>
-              <div class="setting-desc">清除已答状态与最近练习位置（保留错题本与收藏）</div>
+              <div class="setting-desc">清除已答状态与各章节练习断点（保留错题本、收藏与考点）</div>
             </div>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--rose); flex-shrink: 0;">
               <path d="m9 18 6-6-6-6"></path>
@@ -655,124 +903,160 @@
           </div>
         </section>
 
-        <div class="app-version-foot mono">FIT · 信息技术基础刷题 · V1.1.1<template v-if="displayHz > 0"> · {{ displayHz }}Hz</template></div>
+        <div class="app-version-foot mono">FIT · 信息技术基础刷题 · V1.2.0<template v-if="displayHz > 0"> · {{ displayHz }}Hz</template></div>
       </main>
 
       <!-- ================================================================
-           QUIZ PRACTICE VIEW (Swipeable + High-Clarity Frosted Crystal)
+           QUIZ PRACTICE VIEW (120Hz 3-Slot GPU Follow-Finger Pager)
            ================================================================ -->
       <main
         v-if="currentTab === 'quiz' && currentQuestion"
-        class="quiz-page-body"
-        @touchstart.passive="onQuizTouchStart"
-        @touchend.passive="onQuizTouchEnd"
+        ref="pagerViewport"
+        class="quiz-pager-viewport"
+        @touchstart.passive="onPagerTouchStart"
+        @touchend.passive="onPagerTouchEnd"
+        @touchcancel.passive="onPagerTouchCancel"
       >
-        <div class="quiz-stage-wrap" :class="quizSlideClass">
-          <!-- Question Stem Card -->
-          <section class="glass-reading question-card">
-            <div class="q-meta-row">
-              <div class="q-meta-left">
-                <span class="glass-pill-tag">{{ currentQuestion.typeLabel }}</span>
-                <span class="q-chapter-crumb">{{ currentQuestion.chapterNumber }} · {{ currentQuestion.sectionNumber }} {{ currentQuestion.sectionTitle }}</span>
+        <div
+          ref="pagerTrack"
+          class="quiz-pager-track"
+          @transitionend="onPagerTransitionEnd"
+        >
+          <div
+            v-for="slot in pagerSlots"
+            :key="slot.slotKey"
+            class="quiz-slot"
+            :data-slot="slot.slotKey"
+          >
+            <div v-if="slot.q" class="quiz-slot-inner">
+              <!-- Question Stem Card -->
+              <section class="glass-reading question-card">
+                <div class="q-meta-row">
+                  <div class="q-meta-left">
+                    <span class="glass-pill-tag">{{ slot.q.typeLabel }}</span>
+                    <span class="q-chapter-crumb">{{ slot.q.chapterNumber }} · {{ slot.q.sectionNumber }} {{ slot.q.sectionTitle }}</span>
+                  </div>
+                </div>
+
+                <p class="q-stem">
+                  <span class="q-seq mono">{{ slot.q.seq }}.</span>{{ slot.q.stem }}
+                </p>
+
+                <div
+                  v-if="slot.q.image"
+                  class="q-figure"
+                  @click="slot.slotKey === 'curr' && (lightboxSrc = slot.q.image)"
+                >
+                  <img :src="slot.q.image" alt="题目配图">
+                  <div class="q-figure-hint">点击查看大图</div>
+                </div>
+              </section>
+
+              <!-- Blank Question -->
+              <section v-if="slot.q.type === 'blank'" class="glass-reading blank-card">
+                <input
+                  v-if="slot.slotKey === 'curr'"
+                  v-model="quiz.tempBlankText"
+                  type="text"
+                  class="glass-input"
+                  placeholder="在此输入填空答案..."
+                  :disabled="isQuestionRevealedFor(slot.q)"
+                  @keyup.enter="submitBlankAnswer"
+                >
+                <div v-else class="glass-input blank-preview-placeholder">
+                  {{ getSessionResultFor(slot.q) ? formatAnswer(getSessionResultFor(slot.q).userAnswer) : '在此输入填空答案...' }}
+                </div>
+                <div v-if="!isQuestionRevealedFor(slot.q)" class="blank-actions">
+                  <button type="button" class="btn btn-primary" @click="slot.slotKey === 'curr' && submitBlankAnswer()">提交答案</button>
+                  <button type="button" class="btn" @click="slot.slotKey === 'curr' && revealBlankAnswerDirectly()">直接看答案</button>
+                </div>
+              </section>
+
+              <!-- Single / Multiple / Judge Tactile Option Cards -->
+              <div v-if="slot.q.type !== 'blank'" class="option-list">
+                <div
+                  v-for="opt in slot.q.options"
+                  :key="opt.key"
+                  class="option-card"
+                  :class="[
+                    getOptionClassFor(slot.q, opt.key, slot.slotKey === 'curr'),
+                    {
+                      'auto-advancing':
+                        slot.slotKey === 'curr' &&
+                        autoNextPendingId === slot.q.id &&
+                        getOptionClassFor(slot.q, opt.key, true) === 'correct'
+                    }
+                  ]"
+                  @click="slot.slotKey === 'curr' && onSelectOption(opt.key)"
+                >
+                  <div class="option-badge mono">
+                    <svg v-if="getOptionClassFor(slot.q, opt.key, slot.slotKey === 'curr') === 'correct'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M20 6 9 17l-5-5"></path>
+                    </svg>
+                    <svg v-else-if="getOptionClassFor(slot.q, opt.key, slot.slotKey === 'curr') === 'wrong'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+                      <line x1="18" y1="6" x2="6" y2="18"></line>
+                      <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                    <span v-else>{{ opt.key }}</span>
+                  </div>
+                  <div class="option-text">{{ opt.text }}</div>
+                  <span
+                    v-if="slot.slotKey === 'curr' && autoNextPendingId === slot.q.id && getOptionClassFor(slot.q, opt.key, true) === 'correct'"
+                    class="glass-pill-tag emerald"
+                  >下一题 ›</span>
+                  <span
+                    v-else-if="getOptionStatusLabelFor(slot.q, opt.key, slot.slotKey === 'curr')"
+                    class="glass-pill-tag"
+                    :class="getOptionClassFor(slot.q, opt.key, slot.slotKey === 'curr') === 'correct' ? 'emerald' : (getOptionClassFor(slot.q, opt.key, slot.slotKey === 'curr') === 'wrong' ? 'rose' : 'amber')"
+                  >{{ getOptionStatusLabelFor(slot.q, opt.key, slot.slotKey === 'curr') }}</span>
+                  <span
+                    v-if="slot.slotKey === 'curr' && autoNextPendingId === slot.q.id && getOptionClassFor(slot.q, opt.key, true) === 'correct'"
+                    class="auto-next-bar"
+                    :style="{ animationDuration: settings.autoNextDelay + 'ms' }"
+                  ></span>
+                </div>
+
+                <div v-if="slot.q.type === 'multiple' && !isQuestionRevealedFor(slot.q)" class="multi-submit-wrap">
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-block"
+                    @click="slot.slotKey === 'curr' && submitMultipleAnswer()"
+                  >{{ slot.slotKey === 'curr' ? multiSubmitBtnText : '确认提交' }}</button>
+                </div>
               </div>
-            </div>
 
-            <p class="q-stem">
-              <span class="q-seq mono">{{ currentQuestion.seq }}.</span>{{ currentQuestion.stem }}
-            </p>
+              <!-- Analysis Card -->
+              <section v-if="shouldShowAnalysisFor(slot.q)" class="glass-reading analysis-card">
+                <div class="card-head-row" style="margin-bottom: 12px;">
+                  <div class="card-head-title">
+                    <span class="accent-bar-v"></span>
+                    <span>答案解析</span>
+                  </div>
+                  <span v-if="slot.q.examPoint" class="glass-pill-tag">考点 · {{ slot.q.examPoint }}</span>
+                </div>
 
-            <div
-              v-if="currentQuestion.image"
-              class="q-figure"
-              @click="lightboxSrc = currentQuestion.image"
-            >
-              <img :src="currentQuestion.image" alt="题目配图">
-              <div class="q-figure-hint">点击查看大图</div>
-            </div>
-          </section>
+                <div class="answer-compare-pills">
+                  <div class="compare-pill">
+                    <div class="compare-label">标准答案</div>
+                    <div class="compare-val is-right mono">{{ formatAnswer(slot.q.answer) }}</div>
+                  </div>
+                  <div class="compare-pill">
+                    <div class="compare-label">{{ quiz.mode === 'memorize' ? '当前模式' : '我的作答' }}</div>
+                    <div
+                      v-if="quiz.mode === 'practice' && getSessionResultFor(slot.q)"
+                      class="compare-val mono"
+                      :class="getSessionResultFor(slot.q).isCorrect ? 'is-right' : 'is-wrong'"
+                    >{{ formatAnswer(getSessionResultFor(slot.q).userAnswer) }}</div>
+                    <div v-else class="compare-val" style="color: var(--ink-secondary); font-size: 14px;">背题直览</div>
+                  </div>
+                </div>
 
-          <!-- Blank Question -->
-          <section v-if="currentQuestion.type === 'blank'" class="glass-reading blank-card">
-            <input
-              v-model="quiz.tempBlankText"
-              type="text"
-              class="glass-input"
-              placeholder="在此输入填空答案..."
-              :disabled="isQuestionRevealed"
-              @keyup.enter="submitBlankAnswer"
-            >
-            <div v-if="!isQuestionRevealed" class="blank-actions">
-              <button type="button" class="btn btn-primary" @click="submitBlankAnswer">提交答案</button>
-              <button type="button" class="btn" @click="revealBlankAnswerDirectly">直接看答案</button>
-            </div>
-          </section>
+                <p class="analysis-text">{{ slot.q.explanation || '暂无解析' }}</p>
+              </section>
 
-          <!-- Single / Multiple / Judge Tactile Option Cards -->
-          <div v-if="currentQuestion.type !== 'blank'" class="option-list">
-            <div
-              v-for="opt in currentQuestion.options"
-              :key="opt.key"
-              class="option-card"
-              :class="getOptionClass(opt.key)"
-              @click="onSelectOption(opt.key)"
-            >
-              <div class="option-badge mono">
-                <svg v-if="getOptionClass(opt.key) === 'correct'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M20 6 9 17l-5-5"></path>
-                </svg>
-                <svg v-else-if="getOptionClass(opt.key) === 'wrong'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-                  <line x1="18" y1="6" x2="6" y2="18"></line>
-                  <line x1="6" y1="6" x2="18" y2="18"></line>
-                </svg>
-                <span v-else>{{ opt.key }}</span>
-              </div>
-              <div class="option-text">{{ opt.text }}</div>
-              <span
-                v-if="getOptionStatusLabel(opt.key)"
-                class="glass-pill-tag"
-                :class="getOptionClass(opt.key) === 'correct' ? 'emerald' : (getOptionClass(opt.key) === 'wrong' ? 'rose' : 'amber')"
-              >{{ getOptionStatusLabel(opt.key) }}</span>
-            </div>
-
-            <div v-if="currentQuestion.type === 'multiple' && !isQuestionRevealed" class="multi-submit-wrap">
-              <button
-                type="button"
-                class="btn btn-primary btn-block"
-                @click="submitMultipleAnswer"
-              >{{ multiSubmitBtnText }}</button>
+              <div class="swipe-hint">左右跟手滑动切题</div>
             </div>
           </div>
-
-          <!-- Analysis Card -->
-          <section v-if="isQuestionRevealed" class="glass-reading analysis-card">
-            <div class="card-head-row" style="margin-bottom: 12px;">
-              <div class="card-head-title">
-                <span class="accent-bar-v"></span>
-                <span>答案解析</span>
-              </div>
-              <span v-if="currentQuestion.examPoint" class="glass-pill-tag">考点 · {{ currentQuestion.examPoint }}</span>
-            </div>
-
-            <div class="answer-compare-pills">
-              <div class="compare-pill">
-                <div class="compare-label">标准答案</div>
-                <div class="compare-val is-right mono">{{ formatAnswer(currentQuestion.answer) }}</div>
-              </div>
-              <div class="compare-pill">
-                <div class="compare-label">{{ quiz.mode === 'memorize' ? '当前模式' : '我的作答' }}</div>
-                <div
-                  v-if="quiz.mode === 'practice' && currentSessionResult"
-                  class="compare-val mono"
-                  :class="currentSessionResult.isCorrect ? 'is-right' : 'is-wrong'"
-                >{{ formatAnswer(currentSessionResult.userAnswer) }}</div>
-                <div v-else class="compare-val" style="color: var(--ink-secondary); font-size: 14px;">背题直览</div>
-              </div>
-            </div>
-
-            <p class="analysis-text">{{ currentQuestion.explanation || '暂无解析' }}</p>
-          </section>
-
-          <div class="swipe-hint">支持左右滑动快速切题</div>
         </div>
 
         <!-- Detached Floating Liquid Glass Quiz Action Dock -->
@@ -806,7 +1090,7 @@
               v-else
               type="button"
               class="quiz-dock-center mono"
-              @click="quiz.showSheet = true"
+              @click="openAnswerSheet"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
@@ -833,17 +1117,17 @@
       </main>
 
       <!-- ================================================================
-           DETACHED FLOATING LIQUID GLASS BOTTOM NAVIGATION ISLAND
+           DETACHED FLOATING LIQUID GLASS BOTTOM NAVIGATION ISLAND (5 Tabs)
            ================================================================ -->
       <div v-if="currentTab !== 'quiz'" class="floating-dock-wrap">
-        <nav class="floating-dock" role="tablist">
+        <nav class="floating-dock five-tabs" role="tablist">
           <button
             type="button"
             class="dock-tab"
             :class="{ active: currentTab === 'home' }"
-            @click="currentTab = 'home'"
+            @click="switchMainTab('home')"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
               <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
             </svg>
@@ -853,11 +1137,25 @@
           <button
             type="button"
             class="dock-tab"
+            :class="{ active: currentTab === 'knowledge' }"
+            @click="switchMainTab('knowledge')"
+          >
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path>
+              <path d="M9 18h6"></path>
+              <path d="M10 22h4"></path>
+            </svg>
+            <span class="dock-tab-label">考点</span>
+          </button>
+
+          <button
+            type="button"
+            class="dock-tab"
             :class="{ active: currentTab === 'mistakes' }"
-            @click="currentTab = 'mistakes'"
+            @click="switchMainTab('mistakes')"
           >
             <span v-if="mistakes.length > 0" class="dock-badge mono">{{ mistakes.length > 99 ? '99+' : mistakes.length }}</span>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="10"></circle>
               <line x1="12" y1="8" x2="12" y2="12"></line>
               <line x1="12" y1="16" x2="12.01" y2="16"></line>
@@ -869,9 +1167,9 @@
             type="button"
             class="dock-tab"
             :class="{ active: currentTab === 'search' }"
-            @click="currentTab = 'search'"
+            @click="switchMainTab('search')"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="11" cy="11" r="8"></circle>
               <path d="m21 21-4.3-4.3"></path>
             </svg>
@@ -882,9 +1180,9 @@
             type="button"
             class="dock-tab"
             :class="{ active: currentTab === 'stats' }"
-            @click="currentTab = 'stats'"
+            @click="switchMainTab('stats')"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <line x1="18" y1="20" x2="18" y2="10"></line>
               <line x1="12" y1="20" x2="12" y2="4"></line>
               <line x1="6" y1="20" x2="6" y2="14"></line>
@@ -908,7 +1206,7 @@
             <button type="button" class="sheet-close" aria-label="关闭" @click="sectionSheet.open = false">×</button>
           </div>
           <div class="sheet-body">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 10px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 10px;">
               <span class="mono" style="font-size: 12.5px; color: var(--ink-secondary);">
                 共 {{ sectionSheet.section.questions.length }} 题 · 已做 {{ getSectionDoneCount(sectionSheet.section.id) }} 题
               </span>
@@ -928,19 +1226,55 @@
               </div>
             </div>
 
+            <!-- Shortcut to Section Knowledge Points -->
+            <button
+              v-if="getSectionKnowledgeCount(sectionSheet.section.id) > 0"
+              type="button"
+              class="sheet-kp-banner"
+              @click="openSectionKnowledge(sectionSheet.section.id)"
+            >
+              <div class="sheet-kp-left">
+                <span class="sheet-kp-icon">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path>
+                    <path d="M9 18h6"></path>
+                    <path d="M10 22h4"></path>
+                  </svg>
+                </span>
+                <div>
+                  <div class="sheet-kp-title">先学本节高频考点</div>
+                  <div class="sheet-kp-sub">{{ getSectionKnowledgeCount(sectionSheet.section.id) }} 张精讲卡 · 支持挖空默背</div>
+                </div>
+              </div>
+              <span class="qp-link">去复习 ›</span>
+            </button>
+
+            <!-- Checkpoint Resume / Restart Bar -->
+            <div v-if="hasAnyCheckpointForSheet" class="sheet-cp-bar">
+              <span class="sheet-cp-desc">
+                {{ sectionSheet.restartFresh ? '已切换：本次将从第 1 题重新开始' : '已保留上次进度，点卡片自动续接' }}
+              </span>
+              <button
+                type="button"
+                class="sheet-restart-pill"
+                :class="{ active: sectionSheet.restartFresh }"
+                @click="sectionSheet.restartFresh = !sectionSheet.restartFresh"
+              >{{ sectionSheet.restartFresh ? '恢复续接' : '从头开始' }}</button>
+            </div>
+
             <div class="mode-grid">
               <button type="button" class="mode-card-btn primary" @click="launchSection('all')">
                 <span class="mode-card-title">顺序练习</span>
-                <span class="mode-card-sub">全部 {{ sectionSheet.section.questions.length }} 题</span>
+                <span class="mode-card-sub mono">{{ getSheetModeSub('all', '全部 ' + sectionSheet.section.questions.length + ' 题') }}</span>
               </button>
               <button
                 type="button"
                 class="mode-card-btn"
-                :disabled="getSectionRemainingCount(sectionSheet.section.id) === 0"
+                :disabled="getSectionRemainingCount(sectionSheet.section.id) === 0 && !getSectionCheckpoint(sectionSheet.section.id, 'unanswered', sectionSheet.launchMode)"
                 @click="launchSection('unanswered')"
               >
                 <span class="mode-card-title">仅刷未做</span>
-                <span class="mode-card-sub">剩余 {{ getSectionRemainingCount(sectionSheet.section.id) }} 题</span>
+                <span class="mode-card-sub mono">{{ getSheetModeSub('unanswered', '剩余 ' + getSectionRemainingCount(sectionSheet.section.id) + ' 题') }}</span>
               </button>
               <button
                 type="button"
@@ -949,7 +1283,7 @@
                 @click="launchSection('random')"
               >
                 <span class="mode-card-title">随机乱序</span>
-                <span class="mode-card-sub">打乱题序强化记忆</span>
+                <span class="mode-card-sub mono">{{ getSheetModeSub('random', '打乱题序强化记忆') }}</span>
               </button>
               <button
                 v-if="getSectionMistakeCount(sectionSheet.section.id) > 0"
@@ -958,7 +1292,7 @@
                 @click="launchSection('mistakes')"
               >
                 <span class="mode-card-title">本节错题</span>
-                <span class="mode-card-sub">{{ getSectionMistakeCount(sectionSheet.section.id) }} 道错题</span>
+                <span class="mode-card-sub mono">{{ getSheetModeSub('mistakes', getSectionMistakeCount(sectionSheet.section.id) + ' 道错题') }}</span>
               </button>
             </div>
 
@@ -968,27 +1302,112 @@
                 v-if="countByType(sectionSheet.section.id, 'single') > 0"
                 type="button"
                 class="btn btn-sm"
+                :class="{ 'btn-soft-accent': !sectionSheet.restartFresh && !!getSectionCheckpoint(sectionSheet.section.id, 'single', sectionSheet.launchMode) }"
                 @click="launchSection('single')"
-              >单选题 ({{ countByType(sectionSheet.section.id, 'single') }})</button>
+              >{{ getSheetTypeChipLabel('single', '单选题') }}</button>
               <button
                 v-if="countByType(sectionSheet.section.id, 'multiple') > 0"
                 type="button"
                 class="btn btn-sm"
+                :class="{ 'btn-soft-accent': !sectionSheet.restartFresh && !!getSectionCheckpoint(sectionSheet.section.id, 'multiple', sectionSheet.launchMode) }"
                 @click="launchSection('multiple')"
-              >多选题 ({{ countByType(sectionSheet.section.id, 'multiple') }})</button>
+              >{{ getSheetTypeChipLabel('multiple', '多选题') }}</button>
               <button
                 v-if="countByType(sectionSheet.section.id, 'judge') > 0"
                 type="button"
                 class="btn btn-sm"
+                :class="{ 'btn-soft-accent': !sectionSheet.restartFresh && !!getSectionCheckpoint(sectionSheet.section.id, 'judge', sectionSheet.launchMode) }"
                 @click="launchSection('judge')"
-              >判断题 ({{ countByType(sectionSheet.section.id, 'judge') }})</button>
+              >{{ getSheetTypeChipLabel('judge', '判断题') }}</button>
               <button
                 v-if="countByType(sectionSheet.section.id, 'blank') > 0"
                 type="button"
                 class="btn btn-sm"
+                :class="{ 'btn-soft-accent': !sectionSheet.restartFresh && !!getSectionCheckpoint(sectionSheet.section.id, 'blank', sectionSheet.launchMode) }"
                 @click="launchSection('blank')"
-              >填空题 ({{ countByType(sectionSheet.section.id, 'blank') }})</button>
+              >{{ getSheetTypeChipLabel('blank', '填空题') }}</button>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================================================================
+           MISTAKE BOOK CUSTOM LIQUID GLASS FILTER PICKER (<= 60vh)
+           ================================================================ -->
+      <div v-if="mistakePicker.open" class="backdrop" @click.self="mistakePicker.open = false">
+        <div class="bottom-sheet picker-sheet">
+          <div class="sheet-handle"></div>
+          <div class="sheet-header picker-header">
+            <div>
+              <div class="sheet-eyebrow">错题筛选</div>
+              <div class="sheet-title">{{ mistakePickerTitle }}</div>
+            </div>
+            <div class="picker-header-actions">
+              <button
+                v-if="mistakePicker.field !== 'type'"
+                type="button"
+                class="picker-scope-pill"
+                :class="{ active: !mistakePicker.onlyWithMistakes }"
+                @click="mistakePicker.onlyWithMistakes = !mistakePicker.onlyWithMistakes"
+              >{{ mistakePicker.onlyWithMistakes ? '仅看有错题' : '显示全部' }}</button>
+              <button type="button" class="sheet-close" aria-label="关闭" @click="mistakePicker.open = false">×</button>
+            </div>
+          </div>
+
+          <div class="sheet-body picker-body">
+            <!-- Type Picker: Compact 2-Column Pill Grid -->
+            <template v-if="mistakePicker.field === 'type'">
+              <div class="picker-chip-grid">
+                <button
+                  v-for="opt in mistakePickerOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="picker-chip-btn"
+                  :class="{
+                    selected: mistakeFilter.type === opt.value,
+                    'span-2': opt.value === 'all',
+                    muted: opt.count === 0 && opt.value !== 'all'
+                  }"
+                  @click="selectMistakePickerOption(opt.value)"
+                >
+                  <span class="picker-chip-name">{{ opt.label }}</span>
+                  <span class="picker-count-pill mono" :class="opt.count > 0 ? 'rose' : 'muted'">{{ opt.count }} 题</span>
+                </button>
+              </div>
+            </template>
+
+            <!-- Chapter / Section Picker: Compact Scrollable Glass Rows -->
+            <template v-else>
+              <div class="picker-option-list">
+                <button
+                  v-for="opt in mistakePickerOptions"
+                  :key="opt.value"
+                  type="button"
+                  class="picker-option-row"
+                  :class="{
+                    selected: currentMistakePickerValue === opt.value,
+                    muted: opt.count === 0 && opt.value !== 'all'
+                  }"
+                  @click="selectMistakePickerOption(opt.value)"
+                >
+                  <div class="picker-row-left">
+                    <span class="picker-row-title">{{ opt.label }}</span>
+                    <span v-if="opt.sub" class="picker-row-sub">{{ opt.sub }}</span>
+                  </div>
+                  <div class="picker-row-right">
+                    <span class="glass-pill-tag mono" :class="opt.count > 0 ? 'rose' : 'muted'">{{ opt.count }} 题</span>
+                    <span v-if="currentMistakePickerValue === opt.value" class="picker-check">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20 6 9 17l-5-5"></path>
+                      </svg>
+                    </span>
+                  </div>
+                </button>
+              </div>
+              <div v-if="mistakePicker.onlyWithMistakes && mistakePickerOptions.length <= 1" class="picker-empty-note">
+                当前没有含错题的{{ mistakePicker.field === 'chapter' ? '章节' : '小节' }}，可点右上角切换「仅看有错题」查看全部
+              </div>
+            </template>
           </div>
         </div>
       </div>
@@ -1020,8 +1439,8 @@
                 class="sheet-num-btn mono"
                 :class="{
                   current: idx === quiz.currentIndex,
-                  correct: records[q.id] && records[q.id].isCorrect,
-                  wrong: records[q.id] && !records[q.id].isCorrect
+                  correct: getAnswerSheetItemState(q) === 'correct',
+                  wrong: getAnswerSheetItemState(q) === 'wrong'
                 }"
                 @click="jumpToQuestion(idx)"
               >{{ String(idx + 1).padStart(2, '0') }}</button>
@@ -1116,6 +1535,7 @@
 
   <script src="lib/vue.global.prod.js"></script>
   <script src="data/questions.js"></script>
+  <script src="data/knowledge.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
